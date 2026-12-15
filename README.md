@@ -6,7 +6,8 @@ On lui dépose un dossier d'images ou une archive `.cbz`, elle affiche les planc
 
 ## Utilisation
 
-https://github.com/Lulutoutnu/planche/settings/pages
+[https://github.com/Lulutoutnu/planche/settings/pages](https://lulutoutnu.github.io/liseuse/)
+
 Ouvrir `index.html` dans un navigateur. Pas de build, pas d'installation, pas de dépendance à récupérer.
 
 Puis au choix :
