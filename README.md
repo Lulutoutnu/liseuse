@@ -5,8 +5,7 @@ Visionneuse de bandes dessinées et de mangas qui tourne entièrement dans le na
 On lui dépose un dossier d'images ou une archive `.cbz`, elle affiche les planches. Aucun fichier ne quitte la machine : il n'y a pas de serveur, pas d'envoi, pas de compte. Tout est lu et décompressé localement dans l'onglet.
 
 ## Utilisation
-
-[https://github.com/Lulutoutnu/planche/settings/pages](https://lulutoutnu.github.io/liseuse/)
+https://lulutoutnu.github.io/liseuse/
 
 Ouvrir `index.html` dans un navigateur. Pas de build, pas d'installation, pas de dépendance à récupérer.
 
