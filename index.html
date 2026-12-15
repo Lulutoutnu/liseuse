@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Liseuse — visionneuse de scans</title>
+<meta name="claude:search" content="Visionneuse de bandes dessinées et de mangas qui s'ouvre dans le navigateur. On y dépose un dossier d'images PNG ou JPEG, ou une archive CBZ, et on lit au clavier en simple ou double page, de gauche à droite ou en sens manga de droite à gauche. Elle propose une grille de vignettes pour sauter d'une planche à l'autre, un ajustement à la hauteur ou à la largeur, un zoom, le plein écran et la reprise automatique à la dernière page lue. Comparable à CDisplayEx, YACReader ou MComix, mais sans installation.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#09090b;--panel:#141417;--line:#2a2a30;--ink:#e9e9ec;--dim:#8b8b95;--accent:#d4a056;--radius:10px}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+kbd{display:inline-block;min-width:1.7em;padding:1px 6px;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;background:#1c1c21;font:600 12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;text-align:center;color:var(--ink)}
+.serif{font-family:"Instrument Serif",Georgia,serif;font-weight:400}
+.hidden{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<!-- ============ ÉCRAN D'ACCUEIL ============ -->
+<style>
+#home{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;overflow:auto}
+#home .wrap{width:100%;max-width:620px}
+#home h1{margin:0;font-size:clamp(38px,7vw,58px);line-height:1.05;letter-spacing:-.01em}
+#home h1 em{color:var(--accent)}
+#home .sub{margin:10px 0 26px;color:var(--dim);max-width:46ch}
+#drop{border:1.5px dashed var(--line);border-radius:14px;padding:34px 24px;text-align:center;background:#0e0e11;transition:border-color .15s,background .15s}
+#drop.over{border-color:var(--accent);background:#17140e}
+#drop .big{font-size:17px;margin-bottom:4px}
+#drop .small{color:var(--dim);font-size:13px}
+.btnrow{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:20px}
+.btn{padding:9px 16px;border:1px solid var(--line);border-radius:var(--radius);background:#1a1a1f;font-size:14px;transition:border-color .15s,background .15s}
+.btn:hover{border-color:#44444e;background:#212128}
+.btn.primary{background:var(--accent);color:#1a1205;border-color:var(--accent);font-weight:600}
+.btn.primary:hover{background:#e0ad60}
+#keys{margin-top:28px;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:9px 22px;color:var(--dim);font-size:13px}
+#keys div{display:flex;gap:9px;align-items:center}
+#loadbar{margin-top:18px;color:var(--dim);font-size:13px}
+#loadbar .track{height:3px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:7px}
+#loadbar .fill{height:100%;width:0;background:var(--accent);transition:width .12s linear}
+#err{margin-top:14px;color:#e88b7d;font-size:13px}
+</style>
+<div id="home">
+  <div class="wrap">
+    <h1 class="serif">Liseuse<em>.</em></h1>
+    <p class="sub">Dépose un dossier d'images ou une archive <code>.cbz</code>. Rien n'est envoyé nulle part&nbsp;: tout est lu localement dans l'onglet.</p>
+
+    <div id="drop">
+      <div class="big">Glisse le dossier ou le fichier ici</div>
+      <div class="small">PNG, JPEG, WebP, GIF — ou une archive .cbz / .zip</div>
+      <div class="btnrow">
+        <button class="btn primary" id="pickDir">Choisir un dossier</button>
+        <button class="btn" id="pickFiles">Choisir des images</button>
+        <button class="btn" id="pickZip">Choisir un .cbz</button>
+      </div>
+    </div>
+
+    <div id="loadbar" class="hidden"><span id="loadtxt">Extraction…</span><div class="track"><div class="fill" id="loadfill"></div></div></div>
+    <div id="err" class="hidden"></div>
+
+    <div id="keys">
+      <div><kbd>←</kbd><kbd>→</kbd> <span>page suivante / précédente</span></div>
+      <div><kbd>D</kbd> <span>double page</span></div>
+      <div><kbd>M</kbd> <span>sens manga</span></div>
+      <div><kbd>F</kbd> <span>plein écran</span></div>
+      <div><kbd>T</kbd> <span>vignettes</span></div>
+      <div><kbd>W</kbd> <span>ajuster largeur / hauteur</span></div>
+    </div>
+
+    <input type="file" id="inDir" webkitdirectory directory multiple class="hidden">
+    <input type="file" id="inFiles" accept="image/*" multiple class="hidden">
+    <input type="file" id="inZip" accept=".cbz,.zip,.cbt" class="hidden">
+  </div>
+</div>
+
+<!-- ============ VISIONNEUSE ============ -->
+<style>
+#viewer{position:fixed;inset:0;display:flex;flex-direction:column;background:#000}
+#stage{flex:1;min-height:0;position:relative;overflow:auto;display:flex;align-items:center;justify-content:center;scrollbar-width:thin;scrollbar-color:#333 transparent}
+#spread{display:flex;gap:2px;align-items:flex-start;justify-content:center;margin:auto}
+#spread img{display:block;background:#111;box-shadow:0 0 0 1px #1d1d22}
+#stage.fit-h #spread{height:100%;align-items:center}
+#stage.fit-h img{max-height:100%;width:auto;max-width:none}
+#stage.fit-w #spread{width:100%;align-items:flex-start}
+#stage.fit-w img{width:100%;height:auto}
+#stage.fit-w #spread.pair img{width:50%}
+#stage.zoomed #spread{align-items:flex-start}
+#stage.zoomed img{height:auto;width:auto}
+.zone{position:absolute;top:0;bottom:0;width:26%;z-index:3;cursor:pointer}
+.zone.l{left:0}.zone.r{right:0}
+
+#top,#bot{position:absolute;left:0;right:0;z-index:6;display:flex;align-items:center;gap:6px;padding:9px 12px;background:linear-gradient(#000e,#0000);transition:opacity .2s,transform .2s}
+#top{top:0}
+#bot{bottom:0;background:linear-gradient(#0000,#000e);flex-direction:column;gap:7px;padding-bottom:12px}
+.chrome-off #top{opacity:0;transform:translateY(-6px);pointer-events:none}
+.chrome-off #bot{opacity:0;transform:translateY(6px);pointer-events:none}
+.tb{padding:6px 11px;border:1px solid #ffffff1a;border-radius:8px;background:#ffffff0d;font-size:13px;white-space:nowrap;transition:background .15s}
+.tb:hover{background:#ffffff1f}
+.tb.on{background:var(--accent);color:#1a1205;border-color:var(--accent);font-weight:600}
+#docname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim);font-size:13px;padding-left:4px}
+#counter{font:600 13px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink);padding:0 4px;min-width:72px;text-align:center}
+#scrub{width:100%;max-width:820px;appearance:none;height:16px;background:none;cursor:pointer}
+#scrub::-webkit-slider-runnable-track{height:3px;background:#ffffff26;border-radius:2px}
+#scrub::-webkit-slider-thumb{appearance:none;width:13px;height:13px;margin-top:-5px;border-radius:50%;background:var(--accent)}
+#scrub::-moz-range-track{height:3px;background:#ffffff26;border-radius:2px}
+#scrub::-moz-range-thumb{width:13px;height:13px;border:0;border-radius:50%;background:var(--accent)}
+#botrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center}
+#toast{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:8;padding:10px 18px;border-radius:10px;background:#000c;border:1px solid #ffffff1f;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none}
+#toast.show{opacity:1}
+</style>
+<div id="viewer" class="hidden">
+  <div id="stage" class="fit-h">
+    <div class="zone l" id="zoneL"></div>
+    <div class="zone r" id="zoneR"></div>
+    <div id="spread"></div>
+  </div>
+
+  <div id="top">
+    <button class="tb" id="bHome" title="Changer de document">↩</button>
+    <div id="docname"></div>
+    <button class="tb" id="bGrid" title="Vignettes (T)">Vignettes</button>
+    <button class="tb" id="bFull" title="Plein écran (F)">Plein écran</button>
+  </div>
+
+  <div id="bot">
+    <input type="range" id="scrub" min="0" max="0" value="0">
+    <div id="botrow">
+      <button class="tb" id="bPrev">◀</button>
+      <span id="counter">— / —</span>
+      <button class="tb" id="bNext">▶</button>
+      <button class="tb" id="bDouble" title="Double page (D)">Double</button>
+      <button class="tb" id="bCover" title="Première planche isolée">Couverture seule</button>
+      <button class="tb" id="bRtl" title="Sens de lecture (M)">Sens manga</button>
+      <button class="tb" id="bFit" title="Ajustement (W)">Hauteur</button>
+      <button class="tb" id="bZoomOut">−</button>
+      <button class="tb" id="bZoomIn">+</button>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+</div>
+
+<!-- ============ GRILLE DE VIGNETTES ============ -->
+<style>
+#grid{position:fixed;inset:0;z-index:20;background:#0a0a0cf2;overflow:auto;padding:58px 18px 24px}
+#gridhead{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;gap:10px;padding:11px 14px;background:#0a0a0c;border-bottom:1px solid var(--line);z-index:2}
+#gridhead strong{font-weight:600;font-size:14px}
+#gridhead span{color:var(--dim);font-size:13px;flex:1}
+#gridinner{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:12px;max-width:1300px;margin:0 auto}
+.thumb{position:relative;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#111;cursor:pointer;aspect-ratio:2/3;transition:border-color .12s}
+.thumb:hover{border-color:var(--accent)}
+.thumb.cur{border-color:var(--accent);box-shadow:0 0 0 2px #d4a05655}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb b{position:absolute;left:0;bottom:0;padding:2px 7px;background:#000b;font:600 11px/1.6 ui-monospace,Menlo,monospace;border-top-right-radius:6px}
+</style>
+<div id="grid" class="hidden">
+  <div id="gridhead">
+    <strong>Planches</strong><span id="gridcount"></span>
+    <button class="tb" id="bGridClose">Fermer</button>
+  </div>
+  <div id="gridinner"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+(function(){
+"use strict";
+const $ = s => document.querySelector(s);
+const coll = new Intl.Collator('fr',{numeric:true,sensitivity:'base'});
+const IMG_RE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
+const MIME = {png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',bmp:'image/bmp',avif:'image/avif'};
+
+const S = {pages:[],idx:0,double:false,rtl:true,coverAlone:true,fit:'h',zoom:1,name:'',key:null,chromeTimer:null};
+
+/* ---------- mémoire de position ---------- */
+function store(k,v){ try{ localStorage.setItem(k,v); }catch(e){} }
+function recall(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+function makeKey(){
+  const f=S.pages[0]?.name||'', l=S.pages[S.pages.length-1]?.name||'';
+  let h=0, s=S.pages.length+'|'+f+'|'+l;
+  for(let i=0;i<s.length;i++){ h=(h*31+s.charCodeAt(i))|0; }
+  return 'planche:'+(h>>>0).toString(36);
+}
+
+/* ---------- chargement ---------- */
+function showErr(m){ const e=$('#err'); e.textContent=m; e.classList.remove('hidden'); }
+function progress(txt,pct){
+  $('#loadbar').classList.remove('hidden');
+  $('#loadtxt').textContent=txt;
+  $('#loadfill').style.width=(pct*100).toFixed(1)+'%';
+}
+
+async function handleDrop(items, files){
+  $('#err').classList.add('hidden');
+  let list = files ? Array.from(files) : [];
+  if(items && items.length){
+    const entries=[];
+    for(const it of items){ const e = it.webkitGetAsEntry && it.webkitGetAsEntry(); if(e) entries.push(e); }
+    if(entries.some(e=>e.isDirectory)){
+      progress('Lecture du dossier…',0);
+      list=[];
+      for(const e of entries) await walk(e,list);
+    }
+  }
+  await ingest(list);
+}
+function walk(entry, out){
+  return new Promise(res=>{
+    if(entry.isFile){ entry.file(f=>{ f._path=entry.fullPath||f.name; out.push(f); res(); }, res); }
+    else if(entry.isDirectory){
+      const rd=entry.createReader(); const all=[];
+      const read=()=>rd.readEntries(async es=>{
+        if(!es.length){ for(const e of all) await walk(e,out); return res(); }
+        all.push(...es); read();
+      }, res);
+      read();
+    } else res();
+  });
+}
+
+async function ingest(files){
+  if(!files.length) return;
+  const arch = files.find(f=>/\.(cbz|zip|cbt)$/i.test(f.name));
+  if(/\.(cbr|rar)$/i.test(files[0].name)){
+    return showErr("Les .cbr sont des archives RAR, que le navigateur ne sait pas ouvrir. Reconvertis-le en .cbz, ou extrais-le d'abord.");
+  }
+  if(arch) return loadArchive(arch);
+  const imgs = files.filter(f=>IMG_RE.test(f.name));
+  if(!imgs.length) return showErr("Aucune image trouvée là-dedans.");
+  imgs.sort((a,b)=>coll.compare(a._path||a.webkitRelativePath||a.name, b._path||b.webkitRelativePath||b.name));
+  S.name = (imgs[0].webkitRelativePath||'').split('/')[0] || (imgs.length+' images');
+  start(imgs.map(f=>({name:f.name, url:URL.createObjectURL(f)})));
+}
+
+async function loadArchive(file){
+  if(typeof JSZip==='undefined') return showErr("La bibliothèque de décompression n'a pas pu se charger. Recharge la page.");
+  try{
+    progress('Ouverture de l’archive…',0.02);
+    const zip = await JSZip.loadAsync(file);
+    const ents = Object.values(zip.files).filter(e=>!e.dir && IMG_RE.test(e.name) && !/(^|\/)__MACOSX\//.test(e.name));
+    if(!ents.length) return showErr("Cette archive ne contient aucune image.");
+    ents.sort((a,b)=>coll.compare(a.name,b.name));
+    const pages=[];
+    for(let i=0;i<ents.length;i++){
+      const buf = await ents[i].async('arraybuffer');
+      const ext = ents[i].name.split('.').pop().toLowerCase();
+      pages.push({name:ents[i].name.split('/').pop(), url:URL.createObjectURL(new Blob([buf],{type:MIME[ext]||'image/jpeg'}))});
+      if(i%3===0||i===ents.length-1) { progress('Extraction — '+(i+1)+' / '+ents.length, (i+1)/ents.length); await new Promise(r=>setTimeout(r)); }
+    }
+    S.name = file.name.replace(/\.(cbz|zip|cbt)$/i,'');
+    start(pages);
+  }catch(e){ showErr("Archive illisible : "+e.message); }
+}
+
+function start(pages){
+  S.pages = pages;
+  S.key = makeKey();
+  const saved = recall(S.key);
+  S.idx = saved ? Math.min(parseInt(saved,10)||0, pages.length-1) : 0;
+  const pref = recall('planche:prefs');
+  if(pref){ try{ Object.assign(S, JSON.parse(pref)); }catch(e){} }
+  S.idx = saved ? Math.min(parseInt(saved,10)||0, pages.length-1) : 0;
+  $('#home').classList.add('hidden');
+  $('#viewer').classList.remove('hidden');
+  $('#docname').textContent = S.name;
+  $('#scrub').max = pages.length-1;
+  buildGrid();
+  syncButtons();
+  render();
+  if(saved && S.idx>0) toast('Reprise à la planche '+(S.idx+1));
+}
+
+/* ---------- pagination ---------- */
+function spreads(){
+  const n=S.pages.length, out=[];
+  if(!S.double){ for(let i=0;i<n;i++) out.push([i]); return out; }
+  let i=0;
+  if(S.coverAlone && n){ out.push([0]); i=1; }
+  for(;i<n;i+=2) out.push(i+1<n?[i,i+1]:[i]);
+  return out;
+}
+function currentSpread(){
+  const sp=spreads();
+  const k=sp.findIndex(g=>g.includes(S.idx));
+  return {list:sp, k:k<0?0:k};
+}
+function go(delta){
+  const {list,k}=currentSpread();
+  const nk=Math.max(0,Math.min(list.length-1,k+delta));
+  S.idx=list[nk][0];
+  store(S.key,S.idx);
+  render();
+}
+function jump(i){ S.idx=Math.max(0,Math.min(S.pages.length-1,i)); store(S.key,S.idx); render(); }
+
+/* ---------- rendu ---------- */
+function render(){
+  const {list,k}=currentSpread();
+  const grp=list[k]||[0];
+  const order = (S.double && grp.length===2 && S.rtl) ? [grp[1],grp[0]] : grp;
+  const box=$('#spread');
+  box.className = grp.length===2 ? 'pair' : '';
+  box.innerHTML='';
+  for(const i of order){
+    const im=new Image();
+    im.src=S.pages[i].url; im.alt='Planche '+(i+1); im.decoding='async';
+    if(S.fit==='z') im.style.width=(S.zoom*60)+'vh';
+    box.appendChild(im);
+  }
+  const st=$('#stage');
+  st.classList.toggle('fit-h',S.fit==='h');
+  st.classList.toggle('fit-w',S.fit==='w');
+  st.classList.toggle('zoomed',S.fit==='z');
+  st.scrollTop=0;
+  $('#counter').textContent=(grp.length===2? (grp[0]+1)+'–'+(grp[1]+1) : (grp[0]+1))+' / '+S.pages.length;
+  $('#scrub').value=S.idx;
+  for(const el of document.querySelectorAll('.thumb')) el.classList.toggle('cur', grp.includes(+el.dataset.i));
+  // préchargement
+  const nxt=list[k+1]||[]; for(const i of nxt){ const p=new Image(); p.src=S.pages[i].url; }
+}
+
+function syncButtons(){
+  $('#bDouble').classList.toggle('on',S.double);
+  $('#bRtl').classList.toggle('on',S.rtl);
+  $('#bCover').classList.toggle('on',S.coverAlone);
+  $('#bCover').style.display=S.double?'':'none';
+  $('#bFit').textContent = S.fit==='h'?'Hauteur':S.fit==='w'?'Largeur':'Zoom '+Math.round(S.zoom*100)+'%';
+  store('planche:prefs',JSON.stringify({double:S.double,rtl:S.rtl,coverAlone:S.coverAlone,fit:S.fit,zoom:S.zoom}));
+}
+function toast(msg){
+  const t=$('#toast'); t.textContent=msg; t.classList.add('show');
+  clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove('show'),1100);
+}
+
+/* ---------- vignettes ---------- */
+function buildGrid(){
+  const g=$('#gridinner'); g.innerHTML='';
+  $('#gridcount').textContent=S.pages.length+' planches — '+S.name;
+  S.pages.forEach((p,i)=>{
+    const d=document.createElement('button');
+    d.className='thumb'; d.dataset.i=i;
+    d.innerHTML='<img loading="lazy" src="'+p.url+'" alt=""><b>'+(i+1)+'</b>';
+    d.onclick=()=>{ jump(i); closeGrid(); };
+    g.appendChild(d);
+  });
+}
+function openGrid(){
+  $('#grid').classList.remove('hidden');
+  const cur=document.querySelector('.thumb.cur');
+  if(cur) cur.scrollIntoView({block:'center'});
+}
+function closeGrid(){ $('#grid').classList.add('hidden'); }
+
+/* ---------- interface auto-masquée ---------- */
+function wake(){
+  $('#viewer').classList.remove('chrome-off');
+  clearTimeout(S.chromeTimer);
+  S.chromeTimer=setTimeout(()=>$('#viewer').classList.add('chrome-off'),2200);
+}
+
+/* ---------- actions ---------- */
+const forward=()=>go(1), backward=()=>go(-1);
+function toggleFull(){
+  try{
+    if(!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>toast('Plein écran refusé'));
+    else document.exitFullscreen();
+  }catch(e){ toast('Plein écran indisponible'); }
+}
+function cycleFit(){
+  S.fit = S.fit==='h' ? 'w' : S.fit==='w' ? 'z' : 'h';
+  if(S.fit==='z' && S.zoom===1) S.zoom=1.4;
+  syncButtons(); render();
+  toast(S.fit==='h'?'Ajusté à la hauteur':S.fit==='w'?'Ajusté à la largeur':'Zoom libre');
+}
+function zoom(mult){
+  S.fit='z'; S.zoom=Math.max(.4,Math.min(5,S.zoom*mult));
+  syncButtons(); render();
+}
+
+/* ---------- branchements ---------- */
+$('#pickDir').onclick=()=>$('#inDir').click();
+$('#pickFiles').onclick=()=>$('#inFiles').click();
+$('#pickZip').onclick=()=>$('#inZip').click();
+for(const id of ['inDir','inFiles','inZip']) $('#'+id).onchange=e=>ingest(Array.from(e.target.files));
+
+const drop=$('#drop');
+['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('over');}));
+['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over');}));
+drop.addEventListener('drop',e=>handleDrop(e.dataTransfer.items,e.dataTransfer.files));
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>{ e.preventDefault(); if($('#home').classList.contains('hidden')) return; handleDrop(e.dataTransfer.items,e.dataTransfer.files); });
+
+$('#bNext').onclick=forward; $('#bPrev').onclick=backward;
+$('#zoneL').onclick=()=>S.rtl?forward():backward();
+$('#zoneR').onclick=()=>S.rtl?backward():forward();
+$('#bDouble').onclick=()=>{S.double=!S.double;syncButtons();render();toast(S.double?'Double page':'Page simple');};
+$('#bRtl').onclick=()=>{S.rtl=!S.rtl;syncButtons();render();toast(S.rtl?'Lecture droite → gauche':'Lecture gauche → droite');};
+$('#bCover').onclick=()=>{S.coverAlone=!S.coverAlone;syncButtons();render();};
+$('#bFit').onclick=cycleFit;
+$('#bZoomIn').onclick=()=>zoom(1.25);
+$('#bZoomOut').onclick=()=>zoom(.8);
+$('#bFull').onclick=toggleFull;
+$('#bGrid').onclick=openGrid;
+$('#bGridClose').onclick=closeGrid;
+$('#bHome').onclick=()=>{ $('#viewer').classList.add('hidden'); closeGrid(); $('#home').classList.remove('hidden'); $('#loadbar').classList.add('hidden'); };
+$('#scrub').oninput=e=>jump(+e.target.value);
+$('#stage').addEventListener('mousemove',wake);
+$('#viewer').addEventListener('mousemove',wake);
+
+document.addEventListener('keydown',e=>{
+  if($('#viewer').classList.contains('hidden')) return;
+  if(e.metaKey||e.ctrlKey||e.altKey) return;
+  const gridOpen=!$('#grid').classList.contains('hidden');
+  if(e.key==='Escape'){ if(gridOpen){closeGrid();e.preventDefault();} return; }
+  if(gridOpen && e.key!=='t' && e.key!=='T') return;
+  switch(e.key){
+    case 'ArrowLeft':  S.rtl?forward():backward(); break;
+    case 'ArrowRight': S.rtl?backward():forward(); break;
+    case 'PageDown': case ' ': forward(); break;
+    case 'PageUp': backward(); break;
+    case 'Home': jump(0); break;
+    case 'End': jump(S.pages.length-1); break;
+    case 'd': case 'D': $('#bDouble').click(); break;
+    case 'm': case 'M': $('#bRtl').click(); break;
+    case 'f': case 'F': toggleFull(); break;
+    case 'w': case 'W': cycleFit(); break;
+    case 't': case 'T': gridOpen?closeGrid():openGrid(); break;
+    case '+': case '=': zoom(1.25); break;
+    case '-': zoom(.8); break;
+    default: return;
+  }
+  e.preventDefault(); wake();
+});
+})();
+</script>
+</body>
+</html>
